@@ -1360,6 +1360,25 @@ function forgetArrangement() {
   try { localStorage.removeItem(FILE_KEY); } catch (e) {}
 }
 
+/* The staffing files are remembered too, so that on the public copy — which
+   ships without them — everything is uploaded once and not again. */
+const ROSTER_KEY = 'duty-swap-roster', CROSS_KEY = 'duty-swap-cross';
+
+function rememberStaffing(key, payload) {
+  try { localStorage.setItem(key, JSON.stringify(payload)); } catch (e) {}
+}
+function recallStaffing(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    return o && o.data ? o : null;
+  } catch (e) { return null; }
+}
+function forgetStaffing() {
+  try { localStorage.removeItem(ROSTER_KEY); localStorage.removeItem(CROSS_KEY); } catch (e) {}
+}
+
 function showRemembered(o) {
   const bar = $('rememberbar');
   if (!o) { bar.style.display = 'none'; return; }
@@ -1550,10 +1569,23 @@ function init() {
       'Nothing you upload leaves your computer — the page runs entirely in the browser.';
     $('lbl-roster').innerHTML = 'Teaching Roster <span class="req">required</span>';
     $('lbl-cross').innerHTML = 'Cross-campus <span class="opt">optional</span>';
-    $('data-revert').style.display = 'none';
+    $('data-revert').textContent = 'Clear the remembered staffing files';
     $('data-note').textContent =
-      'Without the cross-campus file, everyone counts as being at their roster campus.';
+      'Uploaded once and then remembered on this computer. Without the cross-campus file, ' +
+      'everyone counts as being at their roster campus.';
     $('step2').textContent = '3  Who is away?';
+
+    /* Bring back whatever was uploaded on a previous visit. */
+    const rs = recallStaffing(ROSTER_KEY), cs = recallStaffing(CROSS_KEY);
+    if (rs) {
+      state.roster = rs.data; state.rosterFrom = rs.name;
+      setStatus('roster', 'Remembered from last time — ' + rs.data.classes.length + ' classes.', 'good');
+    }
+    if (cs) {
+      state.cross = cs.data; state.crossFrom = cs.name;
+      setStatus('cross', 'Remembered from last time — ' + Object.keys(cs.data).length + ' teachers.', 'good');
+    }
+    if (rs) box.open = false;          // nothing more needed here, so fold it away
   }
   describeData();
 
@@ -1588,7 +1620,9 @@ function init() {
         const parsed = C.parseRoster(aoaOf(wb, pickRosterSheet(wb)));
         state.roster = parsed;
         state.rosterFrom = f.name;
-        setStatus('roster', 'Replaced — ' + parsed.classes.length + ' classes.', 'good');
+        rememberStaffing(ROSTER_KEY, { name: f.name, data: parsed });
+        setStatus('roster', (HAS_DATA ? 'Replaced — ' : 'Loaded and remembered — ') +
+          parsed.classes.length + ' classes.', 'good');
         describeData(); rebuild();
       } catch (ex) { setStatus('roster', ex.message, 'bad'); }
     });
@@ -1604,16 +1638,22 @@ function init() {
       if (!n) return setStatus('cross', 'No "Initials" column found — kept the built-in copy.', 'bad');
       state.cross = parsed;
       state.crossFrom = f.name;
-      setStatus('cross', 'Replaced — ' + n + ' teachers.', 'good');
+      rememberStaffing(CROSS_KEY, { name: f.name, data: parsed });
+      setStatus('cross', (HAS_DATA ? 'Replaced — ' : 'Loaded and remembered — ') +
+        n + ' teachers.', 'good');
       describeData(); rebuild();
     });
   });
 
   $('data-revert').addEventListener('click', () => {
-    state.roster = DATA.roster; state.cross = DATA.cross;
-    state.rosterFrom = 'built-in'; state.crossFrom = 'built-in';
+    forgetStaffing();
+    state.roster = HAS_DATA ? DATA.roster : null;
+    state.cross  = HAS_DATA ? DATA.cross  : null;
+    state.rosterFrom = HAS_DATA ? 'built-in' : 'not loaded';
+    state.crossFrom  = HAS_DATA ? 'built-in' : 'not loaded';
     $('f-roster').value = ''; $('f-cross').value = '';
     setStatus('roster', ''); setStatus('cross', '');
+    if (!HAS_DATA) { $('databox').open = true; $('c2').classList.add('off'); }
     describeData(); rebuild();
   });
 
