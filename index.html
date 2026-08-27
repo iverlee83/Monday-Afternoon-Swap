@@ -77,9 +77,13 @@ details summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--navy)}
      are already built into this app.</p>
   <div class="slot" style="max-width:560px">
     <b>Afternoon Arrangement Duty <span class="req">required</span></b>
-    <div class="fmt">The generated workbook, with the <b>Mon (TP)</b> / <b>Mon (MK)</b> / <b>Mon (DH)</b> tabs</div>
+    <div class="fmt">The generated workbook, with the Mon (TP), Mon (MK) and Mon (DH) tabs</div>
     <input type="file" id="f-arr" accept=".xlsx,.xlsm,.xls">
     <div class="status" id="st-arr"></div>
+  </div>
+  <div class="bar" id="rememberbar" style="display:none">
+    <span class="status" id="st-remember" style="margin:0"></span>
+    <button class="ghost" id="forget">Load a different duty file</button>
   </div>
   <div class="status" id="st-model" style="margin-top:10px"></div>
 </div>
@@ -1315,6 +1319,56 @@ function loadSettings(useDefaults) {
   $('exceptions').value = s.exceptions !== undefined ? s.exceptions : DEFAULTS.exceptions;
 }
 
+/* ------------------------------------------------ remembering the duty file
+   The parsed schedule is kept in the browser so the file only has to be
+   uploaded once. Dates are stored as their yyyy-mm-dd key and rebuilt on the
+   way back, because JSON has no date type. */
+const FILE_KEY = 'duty-swap-file';
+
+function packArrangement(a, fileName) {
+  return {
+    fileName: fileName, savedAt: new Date().toISOString(),
+    campuses: a.campuses, days: a.days,
+    rows: a.rows.map(r => ({
+      campus: r.campus, day: r.day, dk: r.dk, meeting: r.meeting,
+      label: r.label, grades: r.grades, assigns: r.assigns, classes: r.classes
+    }))
+  };
+}
+function unpackArrangement(o) {
+  o.rows.forEach(r => {
+    const p = r.dk.split('-');
+    r.date = new Date(+p[0], +p[1] - 1, +p[2]);
+  });
+  o.rows.sort((x, y) => x.date - y.date);
+  return o;
+}
+function rememberArrangement(a, fileName) {
+  try { localStorage.setItem(FILE_KEY, JSON.stringify(packArrangement(a, fileName))); }
+  catch (e) { /* private mode or over quota — the app still works, just not remembered */ }
+}
+function recallArrangement() {
+  try {
+    const raw = localStorage.getItem(FILE_KEY);
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    if (!o || !o.rows || !o.rows.length) return null;
+    return unpackArrangement(o);
+  } catch (e) { return null; }
+}
+function forgetArrangement() {
+  try { localStorage.removeItem(FILE_KEY); } catch (e) {}
+}
+
+function showRemembered(o) {
+  const bar = $('rememberbar');
+  if (!o) { bar.style.display = 'none'; return; }
+  const when = new Date(o.savedAt);
+  bar.style.display = '';
+  setStatus('remember', 'Using ' + (o.fileName || 'the duty file') + ', loaded on ' +
+    fmt(when) + '. It is remembered on this computer — no need to upload it again.', 'good');
+}
+
 /* ---------------------------------------------------------- built-in data */
 function describeData() {
   if (!state.roster) {
@@ -1486,6 +1540,10 @@ function init() {
       'Two files are needed: the duty workbook, and the Teaching Roster below.';
     const box = $('databox');
     box.open = true;
+    /* The staffing card normally sits near the bottom as a reference panel.
+       Here it is a required step, so it has to come before "Who is away?". */
+    const dataCard = box.parentNode;
+    dataCard.parentNode.insertBefore(dataCard, $('c2'));
     box.querySelector('summary').textContent = '2  Upload the staffing files';
     $('datastamp').textContent =
       'This copy ships with no staffing data, so the roster is read from your own file each time. ' +
@@ -1513,6 +1571,8 @@ function init() {
         state.arrangement = a;
         const cells = a.rows.reduce((n, r) => n + Object.keys(r.assigns).length, 0);
         setStatus('arr', a.campuses.join(', ') + ' — ' + a.rows.length + ' Mondays, ' + cells + ' duties.', 'good');
+        rememberArrangement(a, f.name);
+        showRemembered(recallArrangement());
         rebuild();
       } catch (ex) { setStatus('arr', ex.message, 'bad'); }
     });
@@ -1556,6 +1616,29 @@ function init() {
     setStatus('roster', ''); setStatus('cross', '');
     describeData(); rebuild();
   });
+
+  $('forget').addEventListener('click', () => {
+    forgetArrangement();
+    state.arrangement = null; state.model = null; state.teachers = [];
+    $('f-arr').value = '';
+    $('rememberbar').style.display = 'none';
+    $('c2').classList.add('off');
+    $('out').innerHTML = '';
+    $('teacher').innerHTML = '<option value="">— upload the duty file first —</option>';
+    $('dutydate').innerHTML = '<option value="">— choose a teacher first —</option>';
+    setStatus('arr', ''); setStatus('model', '');
+  });
+
+  /* Pick up a duty file remembered from a previous visit. */
+  const cached = recallArrangement();
+  if (cached) {
+    state.arrangement = { campuses: cached.campuses, days: cached.days, rows: cached.rows };
+    const cells = cached.rows.reduce((n, r) => n + Object.keys(r.assigns).length, 0);
+    setStatus('arr', cached.campuses.join(', ') + ' — ' + cached.rows.length +
+      ' Mondays, ' + cells + ' duties.', 'good');
+    showRemembered(cached);
+    rebuild();
+  }
 
   $('teacher').addEventListener('change', fillDates);
   ['blocked', 'exceptions'].forEach(id =>
